@@ -55,13 +55,11 @@ public class BackgroundSamplerManager {
         }
 
         // are we enabling the background profiler by default for the first time?
-        boolean didEnableByDefault = false;
         if (!this.configuration.contains(OPTION_ENABLED)) {
             this.configuration.setBoolean(OPTION_ENABLED, true);
-            didEnableByDefault = true;
         }
 
-        // did the background profiler fail to start on the previous attempt?
+        // did the background profiler fail / crash when spark was last enabled?
         if (this.configuration.getBoolean(MARKER_FAILED, false)) {
             this.platform.getPlugin().log(Level.WARNING, "It seems the background profiler failed to start when spark was last enabled. Sorry about that!");
             this.platform.getPlugin().log(Level.WARNING, "In the future, spark will try to use the built-in Java profiling engine instead.");
@@ -73,23 +71,20 @@ public class BackgroundSamplerManager {
 
         this.platform.getPlugin().log(Level.INFO, "Starting background profiler...");
 
-        if (didEnableByDefault) {
-            // set the failed marker and save before we try to start the profiler,
-            // then remove the marker afterwards if everything goes ok!
-            this.configuration.setBoolean(MARKER_FAILED, true);
-            this.configuration.save();
-        }
-
         try {
             startSampler();
-
-            if (didEnableByDefault) {
-                this.configuration.remove(MARKER_FAILED);
-                this.configuration.save();
-            }
-
         } catch (Throwable e) {
             this.platform.getPlugin().log(Level.WARNING, "Failed to start background profiler.");
+        }
+    }
+
+    /**
+     * Clears the background-profiler crash marker after a clean plugin disable.
+     */
+    public void markCleanExit() {
+        if (this.configuration.getBoolean(MARKER_FAILED, false)) {
+            this.configuration.remove(MARKER_FAILED);
+            this.configuration.save();
         }
     }
 
@@ -103,6 +98,15 @@ public class BackgroundSamplerManager {
 
     private void startSampler() {
         boolean forceJavaEngine = this.configuration.getString(OPTION_ENGINE, "async").equals("java");
+
+        // Persist a failure marker before starting the async engine. If the JVM dies
+        // mid-session (e.g. SIGSEGV inside async-profiler on macOS), disable() never
+        // runs, so the next launch falls back to the Java sampler. Cleared in
+        // markCleanExit() on a normal shutdown.
+        if (!forceJavaEngine) {
+            this.configuration.setBoolean(MARKER_FAILED, true);
+            this.configuration.save();
+        }
 
         Supplier<ThreadGrouper> threadGrouper = ThreadGrouper.parseConfigSetting(this.configuration.getString(OPTION_THREAD_GROUPER, "by-pool"));
         ThreadDumper threadDumper = ThreadDumper.parseConfigSetting(this.configuration.getString(OPTION_THREAD_DUMPER, "default"));

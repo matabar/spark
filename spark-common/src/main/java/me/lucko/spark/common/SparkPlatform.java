@@ -178,6 +178,7 @@ public class SparkPlatform {
         }
 
         this.samplerContainer.close();
+        this.backgroundSamplerManager.markCleanExit();
 
         SparkApi.unregister();
 
